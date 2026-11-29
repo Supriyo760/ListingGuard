@@ -2754,6 +2754,10 @@
     loadHealth();
     loadConfigAndBacktest();
     loadSavedMemos(true);
+    const initialMemo = new URLSearchParams(location.search).get("memo");
+    if (initialMemo) {
+      setTimeout(() => openSavedMemo(initialMemo), 100);
+    }
   </script>
 </body>
 </html>

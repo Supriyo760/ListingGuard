@@ -5,3 +5,8 @@ data/memos/
 *.log
 .DS_Store
 listingguard-handoff/
+final_video/
+demo_audio/
+screenshots/
+captured_frames/
+ops*.json
