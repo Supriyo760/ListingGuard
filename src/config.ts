@@ -11,6 +11,7 @@ const EnvSchema = z.object({
     .string()
     .transform((val) => {
       let cleaned = val.trim().replace(/^["']|["']$/g, "").trim();
+      if (!cleaned) return undefined;
       if (cleaned.startsWith("0xYOUR_") || cleaned.includes("YOUR_THROWAWAY")) {
         throw new Error(
           "PRIVATE_KEY still has placeholder text. Please paste your actual 64-character burner private key in .env"
@@ -30,8 +31,26 @@ const EnvSchema = z.object({
       z
         .string()
         .regex(/^0x[a-fA-F0-9]{64}$/, "PRIVATE_KEY must be a 64-character hex string starting with 0x (e.g. 0xabcdef...)")
+        .optional()
     )
     .optional(),
+  TELEGRAPH_API_KEY: z
+    .string()
+    .transform((val) => {
+      const cleaned = val.trim().replace(/^["']|["']$/g, "").trim();
+      if (!cleaned || cleaned.includes("your_key_here")) return undefined;
+      return cleaned;
+    })
+    .optional(),
+  ANJOMAN_API_KEY: z
+    .string()
+    .transform((val) => {
+      const cleaned = val.trim().replace(/^["']|["']$/g, "").trim();
+      if (!cleaned || cleaned.includes("your_key_here")) return undefined;
+      return cleaned;
+    })
+    .optional(),
+  TELEGRAPH_BACKEND: z.string().url().default("https://backend.telegraphprotocol.com"),
   TELEGRAPH_NODE: z.string().url().default("https://devnode.telegraphprotocol.com"),
   SEPOLIA_RPC: z.string().url().default("https://ethereum-sepolia-rpc.publicnode.com"),
   DIAMOND: z
@@ -106,5 +125,9 @@ export function loadEnv() {
       .join("\n");
     throw new Error(`Environment configuration error:\n${errorDetails}`);
   }
-  return result.data;
+  const data = result.data;
+  return {
+    ...data,
+    TELEGRAPH_API_KEY: data.TELEGRAPH_API_KEY || data.ANJOMAN_API_KEY,
+  };
 }

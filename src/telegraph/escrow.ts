@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { privateKeyToAccount } from "viem/accounts";
-import { NodeAskResponseSchema, type NodeAskResponse } from "./types.js";
+import { parseSafeNodeResponse, type NodeAskResponse } from "./types.js";
 
 export class InvalidParamsError extends Error {
   public data: unknown;
@@ -116,20 +116,6 @@ export class EscrowClient {
     return { paymentHeaderBase64, auth, message };
   }
 
-  private parseNodeResponse(raw: unknown): NodeAskResponse {
-    const parsed = NodeAskResponseSchema.safeParse(raw);
-    if (parsed.success) {
-      return parsed.data;
-    }
-    return {
-      result_shape: "raw",
-      result: null,
-      error: `Node response schema validation failed: ${parsed.error.issues
-        .map((i) => `${i.path.join(".")}: ${i.message}`)
-        .join("; ")}`,
-    };
-  }
-
   /**
    * Executes a paid ask via the Telegraph Escrow scheme.
    */
@@ -170,7 +156,7 @@ export class EscrowClient {
     if (challengeRes.status === 200) {
       // Free endpoint or unexpectedly unbilled
       const rawJson = await challengeRes.json();
-      const data = this.parseNodeResponse(rawJson);
+      const data = parseSafeNodeResponse(rawJson);
       return { status: 200, data, receipt: null };
     }
 
@@ -264,7 +250,7 @@ export class EscrowClient {
     }
 
     const rawJson = await paidRes.json();
-    const data = this.parseNodeResponse(rawJson);
+    const data = parseSafeNodeResponse(rawJson);
     return {
       status: paidRes.status,
       data,

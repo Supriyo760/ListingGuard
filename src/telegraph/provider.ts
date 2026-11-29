@@ -1,12 +1,31 @@
-import type { NodeAskResponse, CheckResult } from "./types.js";
-import { EscrowClient, type AskOptions, type EscrowAskResult } from "./escrow.js";
-import { getAccountLedger, getMinersForIntent, getLeaderboard } from "./discovery.js";
+import { parseSafeNodeResponse, type NodeAskResponse } from "./types.js";
+import {
+  EscrowClient,
+  InsufficientEscrowError,
+  InvalidParamsError,
+  type AskOptions,
+  type EscrowAskResult,
+} from "./escrow.js";
+import { getAccountLedger, getMinersForIntent } from "./discovery.js";
 
 export interface ITelegraphProvider {
   ask(options: AskOptions): Promise<EscrowAskResult>;
   directAsk(minerId: string, options: AskOptions): Promise<EscrowAskResult>;
   getBalance(address: string): Promise<number>; // in micro USDC
   getTopMiners(intent: string, count?: number): Promise<string[]>;
+}
+
+async function fetchTopMinerIds(nodeUrl: string, intent: string, count = 2): Promise<string[]> {
+  try {
+    const miners = await getMinersForIntent(nodeUrl, intent);
+    if (!miners || miners.length === 0) return [];
+    return miners
+      .slice(0, count)
+      .map((m: any) => m.miner_id || m.id || m.slug || String(m))
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
 }
 
 export class LiveTelegraphProvider implements ITelegraphProvider {
@@ -37,17 +56,222 @@ export class LiveTelegraphProvider implements ITelegraphProvider {
   }
 
   public async getTopMiners(intent: string, count = 2): Promise<string[]> {
-    try {
-      const miners = await getMinersForIntent(this.nodeUrl, intent);
-      if (!miners || miners.length === 0) return [];
-      return miners
-        .slice(0, count)
-        .map((m: any) => m.miner_id || m.id || m.slug || String(m))
-        .filter(Boolean);
-    } catch {
-      return [];
+    return fetchTopMinerIds(this.nodeUrl, intent, count);
+  }
+}
+
+/**
+ * Normalizes a response from Anjoman's `/engine/ask` or `/engine/ask/:minerId`
+ * (which wraps the node response inside `{ result, receipt }`) into `EscrowAskResult`.
+ */
+export function parseApiKeyAskPayload(rawJson: unknown, status = 200): EscrowAskResult {
+  if (rawJson && typeof rawJson === "object" && !Array.isArray(rawJson)) {
+    const obj = rawJson as Record<string, unknown>;
+    const inner = obj.result;
+    const isWrappedNodeReply =
+      "receipt" in obj ||
+      (inner !== null &&
+        typeof inner === "object" &&
+        !Array.isArray(inner) &&
+        ("field_status" in inner || "miner_id" in inner || "signal_hash" in inner || "result" in inner));
+
+    if (isWrappedNodeReply) {
+      return {
+        status,
+        data: parseSafeNodeResponse(inner),
+        receipt: (obj.receipt as EscrowAskResult["receipt"]) ?? null,
+      };
     }
   }
+
+  return {
+    status,
+    data: parseSafeNodeResponse(rawJson),
+    receipt: null,
+  };
+}
+
+/**
+ * Provider authenticated via an Anjoman API Key (`Authorization: Bearer ...`)
+ * against `https://backend.telegraphprotocol.com`, removing the need for a local
+ * Sepolia wallet or per-call EIP-191 signing.
+ */
+export class ApiKeyTelegraphProvider implements ITelegraphProvider {
+  private backendUrl: string;
+  private nodeUrl: string;
+  private apiKey: string;
+
+  constructor(
+    apiKey: string,
+    nodeUrl = "https://devnode.telegraphprotocol.com",
+    backendUrl = "https://backend.telegraphprotocol.com"
+  ) {
+    this.apiKey = apiKey;
+    this.nodeUrl = nodeUrl.replace(/\/+$/, "");
+    this.backendUrl = backendUrl.replace(/\/+$/, "");
+  }
+
+  public async ask(options: AskOptions, attempt = 1): Promise<EscrowAskResult> {
+    const endpoint = options.minerId
+      ? `${this.backendUrl}/engine/ask/${options.minerId}`
+      : `${this.backendUrl}/engine/ask`;
+
+    const bodyObj: Record<string, unknown> = {};
+    if (options.intent) bodyObj.intent = options.intent;
+    if (options.params) bodyObj.params = options.params;
+    if (options.query) bodyObj.query = options.query;
+    // Direct miner calls do not accept a budget parameter per Anjoman API docs
+    if (!options.minerId && options.maxBudgetMicro !== undefined) {
+      bodyObj.max_budget_usdc = options.maxBudgetMicro;
+    }
+    if (options.deadlineMs !== undefined) {
+      bodyObj.deadline_ms = options.deadlineMs;
+    }
+
+    const timeoutMs = (options.deadlineMs ?? 20000) + 15000;
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${this.apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(bodyObj),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+
+    if (res.status === 401 || res.status === 403) {
+      const errBody: any = await res.json().catch(() => ({}));
+      throw new Error(
+        `Anjoman API key rejected (${res.status}): ${errBody.message || errBody.error || "Check TELEGRAPH_API_KEY"}`
+      );
+    }
+
+    if (res.status === 400 || res.status === 402) {
+      const errBody: any = await res.json().catch(() => ({}));
+      const msg = String(errBody.message || errBody.reason || errBody.error || "");
+      const lower = msg.toLowerCase();
+      if (lower.includes("balance") || lower.includes("insufficient") || lower.includes("empty") || res.status === 402) {
+        throw new InsufficientEscrowError(
+          `Insufficient Anjoman escrow balance: ${msg || "Fund your account at https://anjoman.ai"}`
+        );
+      }
+      if (res.status === 400) {
+        throw new InvalidParamsError(
+          `Invalid parameters for intent ${options.intent}: ${msg || JSON.stringify(errBody)}`,
+          errBody
+        );
+      }
+    }
+
+    if (res.status === 429) {
+      if (attempt < 2) {
+        await new Promise((r) => setTimeout(r, 5000));
+        return this.ask(options, attempt + 1);
+      }
+      throw new Error("Anjoman API rate limit exceeded (429)");
+    }
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      throw new Error(`Anjoman API error (${res.status}): ${errText}`);
+    }
+
+    const rawJson = await res.json();
+    return parseApiKeyAskPayload(rawJson, res.status);
+  }
+
+  public async directAsk(minerId: string, options: AskOptions): Promise<EscrowAskResult> {
+    return this.ask({ ...options, minerId });
+  }
+
+  public async getEscrowSummary(): Promise<{
+    availableMicroUsdc: number | null;
+    depositedMicroUsdc: number | null;
+    unbilledMicroUsdc: number | null;
+  }> {
+    try {
+      const res = await fetch(`${this.backendUrl}/engine/escrow/balance`, {
+        headers: { Authorization: `Bearer ${this.apiKey}` },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!res.ok) {
+        return { availableMicroUsdc: null, depositedMicroUsdc: null, unbilledMicroUsdc: null };
+      }
+      const data: any = await res.json();
+      const toMicro = (v: unknown) => {
+        if (v === null || v === undefined || v === "") return null;
+        const n = parseFloat(String(v));
+        return Number.isFinite(n) ? Math.round(n * 1_000_000) : null;
+      };
+      return {
+        availableMicroUsdc: toMicro(data.effectiveBalance),
+        depositedMicroUsdc: toMicro(data.escrowBalance),
+        unbilledMicroUsdc: toMicro(data.unbilled),
+      };
+    } catch {
+      return { availableMicroUsdc: null, depositedMicroUsdc: null, unbilledMicroUsdc: null };
+    }
+  }
+
+  public async getBalance(_address: string): Promise<number> {
+    const summary = await this.getEscrowSummary();
+    return summary.availableMicroUsdc ?? 0;
+  }
+
+  public async getTopMiners(intent: string, count = 2): Promise<string[]> {
+    return fetchTopMinerIds(this.nodeUrl, intent, count);
+  }
+}
+
+export type AuthMode = "escrow" | "apikey" | "mock";
+
+/**
+ * Selects the appropriate Telegraph intelligence provider (`escrow`, `apikey`, or `mock`).
+ */
+export function resolveTelegraphProvider(params: {
+  nodeUrl: string;
+  backendUrl?: string;
+  privateKey?: string;
+  apiKey?: string;
+  mock?: boolean;
+  preferredAuth?: "escrow" | "apikey";
+}): { provider: ITelegraphProvider; mode: AuthMode } {
+  if (params.mock) {
+    return { provider: new MockTelegraphProvider(), mode: "mock" };
+  }
+  if (params.preferredAuth === "apikey") {
+    if (!params.apiKey) {
+      throw new Error("TELEGRAPH_API_KEY is not configured; cannot use API Key mode.");
+    }
+    return {
+      provider: new ApiKeyTelegraphProvider(params.apiKey, params.nodeUrl, params.backendUrl),
+      mode: "apikey",
+    };
+  }
+  if (params.preferredAuth === "escrow") {
+    if (!params.privateKey) {
+      throw new Error("PRIVATE_KEY is not configured; cannot use Sepolia Escrow mode.");
+    }
+    return {
+      provider: new LiveTelegraphProvider(params.nodeUrl, params.privateKey as `0x${string}`),
+      mode: "escrow",
+    };
+  }
+  if (params.privateKey) {
+    return {
+      provider: new LiveTelegraphProvider(params.nodeUrl, params.privateKey as `0x${string}`),
+      mode: "escrow",
+    };
+  }
+  if (params.apiKey) {
+    return {
+      provider: new ApiKeyTelegraphProvider(params.apiKey, params.nodeUrl, params.backendUrl),
+      mode: "apikey",
+    };
+  }
+  throw new Error(
+    "Neither PRIVATE_KEY nor TELEGRAPH_API_KEY is configured. Set one in .env or use mock mode."
+  );
 }
 
 export interface MockScenario {

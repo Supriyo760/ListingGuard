@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { loadEnv, loadVerdictConfig } from "../config.js";
-import { LiveTelegraphProvider, MockTelegraphProvider } from "../telegraph/provider.js";
+import { MockTelegraphProvider, resolveTelegraphProvider } from "../telegraph/provider.js";
 import { Desk } from "../engine/desk.js";
 import { evaluateVerdict } from "../engine/verdict.js";
 import type { Application, CheckResult, Verdict } from "../telegraph/types.js";
@@ -54,25 +54,26 @@ async function main() {
 
   const env = loadEnv();
   const verdictConfig = loadVerdictConfig();
+  const hasLiveCreds = Boolean(env.PRIVATE_KEY || env.TELEGRAPH_API_KEY);
+  const effectiveMock = useMock || !hasLiveCreds;
 
-  let provider;
-  if (useMock || !env.PRIVATE_KEY) {
-    if (!env.PRIVATE_KEY && !useMock) {
-      console.log("[Notice] No PRIVATE_KEY in .env — defaulting backtest to MockTelegraphProvider.");
-    }
-    // Set up mock provider with realistic bad case responses
-    const mock = new MockTelegraphProvider();
-    provider = mock;
-  } else {
-    provider = new LiveTelegraphProvider(
-      env.TELEGRAPH_NODE,
-      env.PRIVATE_KEY as `0x${string}`
+  if (!useMock && !hasLiveCreds) {
+    console.log(
+      "[Notice] Neither PRIVATE_KEY nor TELEGRAPH_API_KEY in .env — defaulting backtest to MockTelegraphProvider."
     );
   }
 
+  const { provider } = resolveTelegraphProvider({
+    nodeUrl: env.TELEGRAPH_NODE,
+    backendUrl: env.TELEGRAPH_BACKEND,
+    privateKey: env.PRIVATE_KEY,
+    apiKey: env.TELEGRAPH_API_KEY,
+    mock: effectiveMock,
+  });
+
   console.log("=======================================================");
   console.log(` Running ListingGuard Backtest (${dataset.cases.length} cases)`);
-  console.log(` Mode: ${useMock || !env.PRIVATE_KEY ? "Mock Provider" : "Live Node"}`);
+  console.log(` Mode: ${effectiveMock ? "Mock Provider" : "Live Node"}`);
   console.log("=======================================================\n");
 
   const results: CaseRunResult[] = [];
@@ -91,7 +92,7 @@ async function main() {
     };
 
     // If using mock provider for bad cases, inject realistic findings
-    if (useMock || !env.PRIVATE_KEY) {
+    if (effectiveMock) {
       if (c.label === "bad") {
         (provider as MockTelegraphProvider).setScenario("SECURITY_REVIEW_GENERAL", {
           intent: "SECURITY_REVIEW_GENERAL",
@@ -183,7 +184,7 @@ async function main() {
     );
 
     // Rate-limiting delay between runs
-    if (!useMock && env.PRIVATE_KEY) {
+    if (!effectiveMock) {
       await new Promise((r) => setTimeout(r, 2000));
     }
   }
@@ -245,7 +246,7 @@ async function main() {
   const reportContent = `# ListingGuard Backtest Report
 
 Generated: ${new Date().toISOString()}  
-Evaluation Mode: ${useMock || !env.PRIVATE_KEY ? "Simulated / Mock Provider" : "Live Telegraph Escrow"}
+Evaluation Mode: ${effectiveMock ? "Simulated / Mock Provider" : "Live Telegraph Escrow"}
 
 ## 1. Executive Metrics
 

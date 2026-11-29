@@ -1,5 +1,5 @@
 import { loadEnv, loadVerdictConfig } from "../config.js";
-import { LiveTelegraphProvider, MockTelegraphProvider } from "../telegraph/provider.js";
+import { resolveTelegraphProvider } from "../telegraph/provider.js";
 import { Desk } from "../engine/desk.js";
 import { evaluateVerdict } from "../engine/verdict.js";
 import {
@@ -22,6 +22,7 @@ async function main() {
     console.log("  --repo=<url>                          GitHub repository URL");
     console.log("  --wallets=<label:0xAddr,...>          Disclosed team/treasury wallets");
     console.log("  --names=<Name1,Name2,...>             Core team names for sanctions screening");
+    console.log("  --apikey                              Prefer Anjoman TELEGRAPH_API_KEY over wallet");
     console.log("  --mock                                Use offline mock provider for testing");
     process.exit(1);
   }
@@ -36,6 +37,7 @@ async function main() {
   const disclosedWallets: DisclosedWallet[] = [];
   const teamNames: string[] = [];
   let useMock = false;
+  let preferApiKey = false;
 
   for (let i = 1; i < args.length; i++) {
     const a = args[i];
@@ -46,6 +48,7 @@ async function main() {
     else if (a.startsWith("--social=")) socialHandle = a.slice(9);
     else if (a.startsWith("--repo=")) repoUrl = a.slice(7);
     else if (a === "--mock") useMock = true;
+    else if (a === "--apikey") preferApiKey = true;
     else if (a.startsWith("--wallets=")) {
       const parts = a.slice(10).split(",");
       for (const p of parts) {
@@ -83,27 +86,37 @@ async function main() {
   const env = loadEnv();
   const verdictConfig = loadVerdictConfig();
 
-  let provider;
-  let privateKeyToUse = env.PRIVATE_KEY;
-
-  if (useMock || !env.PRIVATE_KEY) {
-    if (!env.PRIVATE_KEY && !useMock) {
-      console.log("[Notice] No PRIVATE_KEY in .env — defaulting to MockTelegraphProvider.");
-      useMock = true;
-    }
-    provider = new MockTelegraphProvider();
-    // Default throwaway key for signing the memo in mock mode
-    privateKeyToUse = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
-  } else {
-    provider = new LiveTelegraphProvider(
-      env.TELEGRAPH_NODE,
-      env.PRIVATE_KEY as `0x${string}`
+  const hasLiveCreds = Boolean(env.PRIVATE_KEY || env.TELEGRAPH_API_KEY);
+  if (!useMock && !hasLiveCreds) {
+    console.log(
+      "[Notice] Neither PRIVATE_KEY nor TELEGRAPH_API_KEY in .env — defaulting to MockTelegraphProvider."
     );
+    useMock = true;
   }
+
+  const { provider, mode } = resolveTelegraphProvider({
+    nodeUrl: env.TELEGRAPH_NODE,
+    backendUrl: env.TELEGRAPH_BACKEND,
+    privateKey: env.PRIVATE_KEY,
+    apiKey: env.TELEGRAPH_API_KEY,
+    mock: useMock,
+    preferredAuth: preferApiKey ? "apikey" : undefined,
+  });
+
+  const privateKeyToUse =
+    env.PRIVATE_KEY ||
+    "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
+
+  const providerLabel =
+    mode === "mock"
+      ? "Offline Mock Provider"
+      : mode === "apikey"
+      ? "Live Anjoman API Key (Escrow)"
+      : "Live Sepolia Escrow (EIP-191)";
 
   console.log(`\n=======================================================`);
   console.log(` Starting ListingGuard Desk for: ${tokenAddress}`);
-  console.log(` Provider : ${useMock ? "Offline Mock Provider" : "Live Telegraph Escrow"}`);
+  console.log(` Provider : ${providerLabel}`);
   console.log(` Budget   : $${budgetUsd.toFixed(2)} USD | Cross-check: ${crosscheck ? "ON" : "OFF"}`);
   console.log(`=======================================================\n`);
 

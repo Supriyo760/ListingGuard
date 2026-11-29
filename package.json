@@ -13,6 +13,7 @@
     "memo": "tsx src/cli/memo.ts",
     "backtest": "tsx src/cli/backtest.ts",
     "verify": "tsx src/cli/verify.ts",
+    "mcp": "tsx src/mcp.ts",
     "build": "tsc --noEmit"
   },
   "dependencies": {

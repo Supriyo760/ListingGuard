@@ -7,7 +7,10 @@ import { cors } from "hono/cors";
 import { streamSSE } from "hono/streaming";
 import { privateKeyToAccount } from "viem/accounts";
 import { loadEnv, loadVerdictConfig } from "./config.js";
-import { LiveTelegraphProvider, MockTelegraphProvider } from "./telegraph/provider.js";
+import {
+  ApiKeyTelegraphProvider,
+  resolveTelegraphProvider,
+} from "./telegraph/provider.js";
 import { checkNodeHealth } from "./telegraph/discovery.js";
 import { ApplicationSchema, RunOptionsSchema } from "./telegraph/types.js";
 import { Desk, type DeskEvent } from "./engine/desk.js";
@@ -38,13 +41,31 @@ let lastLiveRunAt = 0;
 // Health endpoint
 app.get("/api/health", async (c) => {
   const health = await checkNodeHealth(env.TELEGRAPH_NODE, signerAddress || undefined);
+  let escrowAvailableMicroUsdc = health.escrowAvailableMicroUsdc;
+  let escrowDepositedMicroUsdc = health.escrowDepositedMicroUsdc;
+
+  if (escrowAvailableMicroUsdc === null && env.TELEGRAPH_API_KEY) {
+    const apiClient = new ApiKeyTelegraphProvider(
+      env.TELEGRAPH_API_KEY,
+      env.TELEGRAPH_NODE,
+      env.TELEGRAPH_BACKEND
+    );
+    const summary = await apiClient.getEscrowSummary();
+    escrowAvailableMicroUsdc = summary.availableMicroUsdc;
+    escrowDepositedMicroUsdc = summary.depositedMicroUsdc;
+  }
+
   return c.json({
     status: "ok",
     node: env.TELEGRAPH_NODE,
+    backend: env.TELEGRAPH_BACKEND,
     diamondAddress: env.DIAMOND,
     signerAddress,
     signerConfigured: Boolean(env.PRIVATE_KEY),
+    apiKeyConfigured: Boolean(env.TELEGRAPH_API_KEY),
     ...health,
+    escrowAvailableMicroUsdc,
+    escrowDepositedMicroUsdc,
   });
 });
 
@@ -120,25 +141,33 @@ app.post("/api/memo", async (c) => {
     }
 
     const useMock = Boolean(body.options?.mock);
+    const preferredAuth =
+      body.options?.authMode === "apikey" || body.options?.authMode === "escrow"
+        ? (body.options.authMode as "apikey" | "escrow")
+        : undefined;
     const parsedOptionsRes = RunOptionsSchema.partial().safeParse(body.options || {});
     if (!parsedOptionsRes.success) {
       return c.json({ error: "Invalid run options", details: parsedOptionsRes.error.issues }, 400);
     }
     const parsedOptions = parsedOptionsRes.data;
 
-    if (!useMock && !env.PRIVATE_KEY) {
-      return c.json(
-        {
-          error:
-            "PRIVATE_KEY is not configured on the server; configure .env or switch to Dry-Run (Simulated) mode.",
-        },
-        400
-      );
+    let resolved;
+    try {
+      resolved = resolveTelegraphProvider({
+        nodeUrl: env.TELEGRAPH_NODE,
+        backendUrl: env.TELEGRAPH_BACKEND,
+        privateKey: env.PRIVATE_KEY,
+        apiKey: env.TELEGRAPH_API_KEY,
+        mock: useMock,
+        preferredAuth,
+      });
+    } catch (authErr: any) {
+      return c.json({ error: authErr.message }, 400);
     }
 
     if (!useMock && Date.now() - lastLiveRunAt < 5000) {
       return c.json(
-        { error: "Rate limit: wait 5 seconds between live Telegraph escrow runs." },
+        { error: "Rate limit: wait 5 seconds between live Telegraph runs." },
         429
       );
     }
@@ -147,10 +176,7 @@ app.post("/api/memo", async (c) => {
     }
 
     const memoId = `memo_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
-
-    const provider = !useMock
-      ? new LiveTelegraphProvider(env.TELEGRAPH_NODE, env.PRIVATE_KEY as `0x${string}`)
-      : new MockTelegraphProvider();
+    const provider = resolved.provider;
 
     const desk = new Desk(provider);
 

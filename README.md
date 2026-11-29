@@ -4,9 +4,9 @@
 > *Telegraph Hackathon Season II — Apps & Agents Track (Mission 01: Exchange)*
 
 [![CI](https://github.com/Supriyo760/ListingGuard/actions/workflows/ci.yml/badge.svg)](https://github.com/Supriyo760/ListingGuard/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-20%20passed-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/tests-32%20passed-brightgreen.svg)]()
 [![TypeScript](https://img.shields.io/badge/TypeScript-Strict-blue.svg)]()
-[![Network](https://img.shields.io/badge/Payments-Sepolia%20Escrow-purple.svg)]()
+[![Network](https://img.shields.io/badge/Payments-Sepolia%20Escrow%20%26%20API%20Key-purple.svg)]()
 [![Data](https://img.shields.io/badge/Data-Ethereum%20Mainnet-darkblue.svg)]()
 
 ---
@@ -14,7 +14,20 @@
 ## 1. Problem & Context
 Crypto exchanges review dozens of new token applications weekly. Listing reviews currently require manual analyst workflows taking **days to weeks**, juggling disjoint vendors (audit tools, blockchain explorers, sanctions screening lists, social analytics). In-house models are expensive and billed per-seat. Crucially, traditional diligence leaves **no verifiable cryptographic audit trail** of who attested to what or how much it cost.
 
-**ListingGuard** transforms listing reviews into an autonomous, machine-to-machine desk. An applicant enters a token contract address along with disclosed insider wallets, core team names, social handle, and code repository. An autonomous desk purchases parallel, independent diligence checks from competing, ranked Telegraph miners using micro-escrow payments on Sepolia testnet. It reconciles the findings and outputs a **cryptographically signed Listing Risk Memo** stamped with a clear decision (**LIST**, **REVIEW**, or **REJECT**), cryptographic receipts, and an exact **cost line** at the bottom (cents and seconds instead of weeks of manual work).
+**ListingGuard** transforms listing reviews into an autonomous, machine-to-machine desk. An applicant enters a token contract address along with disclosed insider wallets, core team names, social handle, and code repository. An autonomous desk purchases parallel, independent diligence checks from competing, ranked Telegraph miners (via direct Sepolia micro-escrow or Anjoman API Key). It reconciles the findings and outputs a **cryptographically signed Listing Risk Memo** stamped with a clear decision (**LIST**, **REVIEW**, or **REJECT**), cryptographic receipts, and an exact **cost line** at the bottom.
+
+### With vs. Without Telegraph (Observed Comparison)
+
+| Dimension | Without Telegraph (Manual / Single-LLM) | With Telegraph (`ListingGuard`) |
+|---|---|---|
+| **Turnaround Time** | ~14–21 days manual analyst review | **~2.6s cumulative miner time** (`429ms`–`1342ms` per check in live run) |
+| **Cost Model** | ~$2,500–$5,000 vendor/audit retainers or per-seat SaaS | **$0.0400** observed across 4 live paid calls (`$0.01`/call on Sepolia testnet) |
+| **Data Freshness** | Unranked single LLM guesses or stale CSV exports | Ranked specialist miners (`PREFLIGHT`, `DexScreener Search`, `TxLens`) |
+| **Failure Visibility** | Hallucinated or silent gaps presented as confidence | **Fail-closed `field_status`**: partial answers marked `unverified` -> forced `REVIEW` |
+| **Auditability** | Screenshots / PDFs with no provenance | Per-check `signal_hash`, `receipt_hash`, and EIP-191 signed canonical memo |
+
+> **Real Live Run Example (`memo_1795299877993_e6a17563` — Circle `USDC`):**  
+> `PREFLIGHT Infrastructure Signals` (#20260828) returned `total_supply = 44,366,008,678.1369` (`ok`) and `holders_count = 9,619,406` (`ok`) for `$0.01` each. However, `DexScreener Search` (#80002) and `TxLens` (#9002) returned `partial` fulfillments with `wash_volume_pct: missing` and `vulnerability_count: missing`. ListingGuard **refused to rubber-stamp `LIST`**, flagged both missing required checks, and sealed a verifiable **`REVIEW`** memo for **$0.0400 total**.
 
 ---
 
@@ -64,7 +77,9 @@ flowchart TD
 
 ### Requirements
 - **Node.js >= 20.0.0** (`node --version`)
-- Throwaway **Sepolia Testnet Wallet** with a little Sepolia ETH (for gas) and test USDC ([faucet](https://anjoman.ai/dashboard/faucet))
+- **Either:**
+  - **Option A — Sepolia Escrow Wallet:** Throwaway Sepolia wallet with Sepolia ETH (gas) and test USDC ([faucet](https://anjoman.ai/dashboard/faucet)), **OR**
+  - **Option B — Anjoman API Key:** Zero-wallet key from [anjoman.ai/dashboard/api-keys](https://anjoman.ai/dashboard/api-keys) (`TELEGRAPH_API_KEY=anjoman_...`)
 - Star the official bounties repo: [github.com/telegraphprotocol/bounties](https://github.com/telegraphprotocol/bounties)
 
 ### Quick Start
@@ -74,11 +89,11 @@ git clone https://github.com/Supriyo760/ListingGuard.git
 cd ListingGuard
 npm install
 
-# 2. Configure environment
+# 2. Configure environment (.env)
 cp .env.example .env
-# Edit .env with your throwaway Sepolia private key
+# Set either PRIVATE_KEY=0x... (Sepolia Escrow) OR TELEGRAPH_API_KEY=anjoman_... (API Key mode)
 
-# 3. Fund Escrow (one-time approval and deposit of 5 USDC)
+# 3. Fund Escrow (only needed for Option A / PRIVATE_KEY)
 npm run deposit
 
 # 4. Start local server & interactive Web UI
@@ -88,9 +103,30 @@ npm run dev
 
 ### Interactive Web UI Features
 - **1-Click Token Presets:** Instantly load real historical tokens for testing (Circle USDC, Uniswap UNI, AnubisDAO $60M rug pull).
-- **Commercial ROI Metric Card:** Live comparison benchmarking traditional $2,500 manual auditor cost & 14-day turnaround vs. ListingGuard's ~$0.04 micro-escrow spend in 20 seconds (99.9% cost reduction).
+- **Live Escrow & Benchmark Display:** Shows real-time spend and latency against traditional multi-week vendor audits (live run: `$0.0400` across 4 calls, `2.6s` cumulative miner latency).
 - **Expandable Miner Receipts:** Inspect miner identity, millisecond duration, and direct links to on-chain Telegraph signal hashes & block delivery receipts.
-- **Export & Compliance:** 1-click Download Signed Memo (`.json`) or Print/Save Compliance Report (`PDF`) with active cryptographic verification badge.
+- **Export & Compliance:** 1-click Download Signed Memo (`.json`), Print/Save Compliance Report (`PDF`), and live tamper detection test.
+
+### MCP Server Integration (Claude Desktop / Cursor / VS Code / Claude Code)
+ListingGuard exposes a zero-dependency **Model Context Protocol (MCP)** stdio server (`npm run mcp`) with `listingguard_audit_token`, `listingguard_verify_memo`, and `listingguard_network_health`:
+
+```json
+{
+  "mcpServers": {
+    "listingguard": {
+      "command": "npx",
+      "args": ["tsx", "/absolute/path/to/ListingGuard/src/mcp.ts"],
+      "env": {
+        "TELEGRAPH_API_KEY": "anjoman_your_key_here"
+      }
+    }
+  }
+}
+```
+
+### Additional Guides
+- **Developer Walkthrough:** [docs/TUTORIAL.md](docs/TUTORIAL.md) (*Buy Verified Token-Risk Intelligence in ~20 Lines*)
+- **Troubleshooting:** [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) (*402 reasons, balance checks, fail-closed `field_status`*)
 
 ---
 

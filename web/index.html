@@ -1870,6 +1870,8 @@
         if (h.signerAddress) {
           deskWalletAddress = h.signerAddress;
           document.getElementById("walletShortText").textContent = shortHex(h.signerAddress);
+        } else if (h.apiKeyConfigured) {
+          document.getElementById("walletShortText").textContent = "API Key Mode";
         } else {
           document.getElementById("walletShortText").textContent = "No signer";
         }

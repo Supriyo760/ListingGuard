@@ -157,3 +157,21 @@ export const NodeAskResponseSchema = z.object({
     .optional(),
 });
 export type NodeAskResponse = z.infer<typeof NodeAskResponseSchema>;
+
+/**
+ * Validates raw node response JSON with Zod and fails closed (`result_shape: "raw"`)
+ * on schema mismatch so a malformed miner payload never crashes a memo run.
+ */
+export function parseSafeNodeResponse(raw: unknown): NodeAskResponse {
+  const parsed = NodeAskResponseSchema.safeParse(raw);
+  if (parsed.success) {
+    return parsed.data;
+  }
+  return {
+    result_shape: "raw",
+    result: null,
+    error: `Node response schema validation failed: ${parsed.error.issues
+      .map((i) => `${i.path.join(".")}: ${i.message}`)
+      .join("; ")}`,
+  };
+}
