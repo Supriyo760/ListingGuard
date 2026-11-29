@@ -6,8 +6,11 @@
 [![CI](https://github.com/Supriyo760/ListingGuard/actions/workflows/ci.yml/badge.svg)](https://github.com/Supriyo760/ListingGuard/actions/workflows/ci.yml)
 [![Tests](https://img.shields.io/badge/tests-32%20passed-brightgreen.svg)]()
 [![TypeScript](https://img.shields.io/badge/TypeScript-Strict-blue.svg)]()
-[![Network](https://img.shields.io/badge/Payments-Sepolia%20Escrow%20%26%20API%20Key-purple.svg)]()
+[![Payments](https://img.shields.io/badge/Payments-Sepolia%20Escrow%20%26%20API%20Key-purple.svg)]()
 [![Data](https://img.shields.io/badge/Data-Ethereum%20Mainnet-darkblue.svg)]()
+[![MCP](https://img.shields.io/badge/Protocol-Model%20Context%20Protocol%20(MCP)-orange.svg)]()
+
+> 📹 **Demo Video:** A full walkthrough showing live token intake, real-time SSE receipt streaming, fail-closed reconciliation, and Model Context Protocol (MCP) queries is packaged in [`final_video/listingguard_showcase.mp4`](final_video/listingguard_showcase.mp4).
 
 ---
 
@@ -103,6 +106,7 @@ npm run dev
 
 ### Interactive Web UI Features
 - **1-Click Token Presets:** Instantly load real historical tokens for testing (Circle USDC, Uniswap UNI, AnubisDAO $60M rug pull).
+- **Direct Memo Deep-Linking:** Share or inspect completed compliance reports directly via URL query parameter (e.g. `http://localhost:8787?memo=<memoId>`).
 - **Live Escrow & Benchmark Display:** Shows real-time spend and latency against traditional multi-week vendor audits (live run: `$0.0400` across 4 calls, `2.6s` cumulative miner latency).
 - **Expandable Miner Receipts:** Inspect miner identity, millisecond duration, and direct links to on-chain Telegraph signal hashes & block delivery receipts.
 - **Export & Compliance:** 1-click Download Signed Memo (`.json`), Print/Save Compliance Report (`PDF`), and live tamper detection test.
