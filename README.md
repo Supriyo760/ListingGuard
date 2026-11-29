@@ -12,6 +12,10 @@
 
 > 📹 **Demo Video:** A full walkthrough showing live token intake, real-time SSE receipt streaming, fail-closed reconciliation, and Model Context Protocol (MCP) queries is packaged in [`final_video/listingguard_showcase.mp4`](final_video/listingguard_showcase.mp4).
 
+
+https://github.com/user-attachments/assets/2845275d-4839-47a3-b79a-9b30a3b6c695
+
+
 ---
 
 ## 1. Problem & Context
