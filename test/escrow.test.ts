@@ -65,4 +65,21 @@ describe("Escrow Client Payment Templating", () => {
     expect(decoded.payload.signature).toMatch(/^0x[a-fA-F0-9]{130}$/);
     expect(decoded.payload.authorization.from).toBe(client.address.toLowerCase());
   });
+
+  it("throws when challenge template is missing Amount line", async () => {
+    const badChallenge = {
+      accepts: [
+        {
+          scheme: "escrow",
+          network: "ethereum-sepolia",
+          payTo: "0x72a70e949362670bf8bcead24efc5b8f950aa08b",
+          extra: {
+            message: "Authorize\nFrom: {from}\nNonce: {nonce}\nValidAfter: {validAfter}\nValidBefore: {validBefore}",
+          },
+        },
+      ],
+    };
+
+    await expect(client.buildPaymentPayload(badChallenge)).rejects.toThrow(/Amount/i);
+  });
 });

@@ -127,7 +127,10 @@ export type Challenge402 = z.infer<typeof Challenge402Schema>;
 export const NodeAskResponseSchema = z.object({
   miner_id: z.string().optional(),
   miner_name: z.string().optional(),
-  result: z.record(z.unknown()).optional().nullable(),
+  result: z
+    .union([z.record(z.unknown()), z.string(), z.array(z.unknown())])
+    .optional()
+    .nullable(),
   result_shape: z.enum(["intent", "raw"]).optional(),
   field_status: z.record(FieldStatusSchema).optional(),
   cost_usd: z.number().optional(),

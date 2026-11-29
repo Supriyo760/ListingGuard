@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { Desk } from "../src/engine/desk.js";
+import { crossCheck } from "../src/engine/reconcile.js";
 import { MockTelegraphProvider } from "../src/telegraph/provider.js";
 import type { Application } from "../src/telegraph/types.js";
 
@@ -65,5 +66,50 @@ describe("Desk Engine & Fault Tolerance", () => {
     expect(result.skipped).not.toContain("wash");
     expect(result.skipped).not.toContain("supply");
     expect(result.skipped).not.toContain("holderCount");
+  });
+
+  it("accounts for 2x crosscheck calls during budget planning", async () => {
+    const mock = new MockTelegraphProvider();
+    const desk = new Desk(mock);
+
+    // 4 required + 1 security crosscheck = 5 calls ($0.15)
+    // With 0.16 budget, social ($0.03) would bring worst-case to $0.18 > $0.16, so optional checks must drop
+    const result = await desk.run(
+      {
+        chain: "ethereum",
+        tokenAddress: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+        socialHandle: "circle",
+        disclosedWallets: [],
+        teamNames: [],
+      },
+      {
+        budgetUsd: 0.16,
+        perAskBudgetMicro: 30000,
+        crosscheck: true,
+      }
+    );
+
+    expect(result.skipped).toContain("social");
+  });
+
+  it("keeps crosscheck confidence unverified when both miners return missing fields", async () => {
+    const mock = new MockTelegraphProvider();
+    mock.setScenario("SANCTIONS_SCREENING_MATCH_GENERAL", {
+      intent: "SANCTIONS_SCREENING_MATCH_GENERAL",
+      response: {
+        miner_id: "broken_miner",
+        cost_usd: 0.01,
+        result_shape: "intent",
+        field_status: { matched: "unavailable" },
+        result: { matched: false },
+      },
+    });
+
+    const res = await crossCheck(mock, "SANCTIONS_SCREENING_MATCH_GENERAL", "Alice", {
+      intent: "SANCTIONS_SCREENING_MATCH_GENERAL",
+      params: { name: "Alice" },
+    });
+
+    expect(res.confidence).toBe("unverified");
   });
 });

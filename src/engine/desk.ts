@@ -55,13 +55,18 @@ export class Desk extends EventEmitter {
 
     // 2. Budget planning: Drop optional checks if worst-case spend exceeds budget
     const perCheckMaxUsd = perAskBudgetMicro / 1_000_000;
+    const getCheckMaxUsd = (c: CheckDefinition) => {
+      const isCrossChecked =
+        enableCrosscheck && (c.id === "security" || c.id.startsWith("sanctions_"));
+      return (isCrossChecked ? 2 : 1) * perCheckMaxUsd;
+    };
     let plannedChecks = [...rawCheckDefs];
     const skippedCheckIds: string[] = [];
 
     const dropPriority = ["audit", "codeReview", "social", "walletBalance"];
 
     while (
-      plannedChecks.length * perCheckMaxUsd > budgetUsd &&
+      plannedChecks.reduce((acc, c) => acc + getCheckMaxUsd(c), 0) > budgetUsd + 1e-9 &&
       plannedChecks.some((c) => !c.required)
     ) {
       // Find lowest priority optional check to drop

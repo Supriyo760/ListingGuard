@@ -7,7 +7,7 @@ import {
   renderMemoText,
   saveMemoToFile,
 } from "../engine/memo.js";
-import type { Application, DisclosedWallet } from "../telegraph/types.js";
+import { ApplicationSchema, type Application, type DisclosedWallet } from "../telegraph/types.js";
 
 async function main() {
   const args = process.argv.slice(2);
@@ -57,7 +57,12 @@ async function main() {
     }
   }
 
-  const application: Application = {
+  if (!Number.isFinite(budgetUsd) || budgetUsd <= 0) {
+    console.error(`Error: Invalid --budget value. Must be a positive number.`);
+    process.exit(1);
+  }
+
+  const parsedApp = ApplicationSchema.safeParse({
     chain,
     tokenAddress,
     tokenSymbol,
@@ -65,7 +70,15 @@ async function main() {
     teamNames,
     socialHandle,
     repoUrl,
-  };
+  });
+  if (!parsedApp.success) {
+    console.error("Error: Invalid application parameters:");
+    for (const issue of parsedApp.error.issues) {
+      console.error(`  - ${issue.path.join(".")}: ${issue.message}`);
+    }
+    process.exit(1);
+  }
+  const application: Application = parsedApp.data;
 
   const env = loadEnv();
   const verdictConfig = loadVerdictConfig();

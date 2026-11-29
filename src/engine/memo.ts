@@ -50,6 +50,7 @@ export function computeContentHash(memoWithoutSignatures: Record<string, unknown
 }
 
 export interface BuildMemoParams {
+  id?: string;
   application: Application;
   checks: CheckResult[];
   verdict: Verdict;
@@ -64,7 +65,7 @@ export interface BuildMemoParams {
 
 export async function createAndSignMemo(params: BuildMemoParams): Promise<Memo> {
   const account = privateKeyToAccount(params.privateKey);
-  const id = `memo_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
+  const id = params.id || `memo_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
   const createdAt = new Date().toISOString();
 
   const signalHashes: string[] = [];
@@ -197,7 +198,7 @@ export function renderMemoText(memo: Memo, durationSeconds?: number): string {
       : "[ VERDICT: REJECT - HIGH RISK ]";
 
   const totalPaidCalls = memo.checks.reduce((acc, c) => acc + c.spend.length, 0);
-  const timeTaken = durationSeconds ?? 90;
+  const timePart = durationSeconds !== undefined ? ` in ${durationSeconds} seconds` : "";
 
   let text = `\n${line}\n`;
   text += `   LISTINGGUARD - TOKEN LISTING RISK MEMO\n`;
@@ -248,7 +249,7 @@ export function renderMemoText(memo: Memo, durationSeconds?: number): string {
   text += `  Receipt Hashes : ${memo.verification.receiptHashes.length} delivery proofs recorded\n\n`;
 
   text += `${line}\n`;
-  text += `COST LINE: Total spend $${memo.cost.spentUsd.toFixed(4)} across ${totalPaidCalls} paid calls in ${timeTaken} seconds\n`;
+  text += `COST LINE: Total spend $${memo.cost.spentUsd.toFixed(4)} across ${totalPaidCalls} paid calls${timePart}\n`;
   text += `${line}\n`;
 
   return text;

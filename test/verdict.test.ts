@@ -170,4 +170,42 @@ describe("Verdict Engine Rules", () => {
     expect(result.verdict).toBe("REVIEW");
     expect(result.reasons.some((r) => r.rule === "Artificial Social Following")).toBe(true);
   });
+
+  it("never reports Acceptable Concentration when disclosed wallet balance checks were skipped", () => {
+    const checks = createPassingChecks();
+    const appWithWallets: Application = {
+      ...baseApp,
+      disclosedWallets: [
+        { label: "Treasury", address: "0x1234567890123456789012345678901234567890" },
+      ],
+    };
+
+    // No WALLET_BALANCE_CHECK_GENERAL check present (e.g. skipped due to budget)
+    const result = evaluateVerdict(appWithWallets, checks, config);
+    expect(result.verdict).toBe("REVIEW");
+    expect(result.reasons.some((r) => r.rule === "Partial Wallet Balances")).toBe(true);
+    expect(result.reasons.some((r) => r.rule === "Acceptable Concentration")).toBe(false);
+  });
+
+  it("parses comma-formatted holder count and total supply strings cleanly", () => {
+    const checks = createPassingChecks();
+    checks.find((c) => c.id === "holderCount")!.fields = { holders_count: "1,420" };
+    checks.find((c) => c.id === "supply")!.fields = { total_supply: "1,000,000" };
+
+    const result = evaluateVerdict(baseApp, checks, config);
+    expect(result.verdict).toBe("LIST");
+  });
+
+  it("treats unknown wash verdict strings as REVIEW and respects unknownVerdictStringsAre=reject", () => {
+    const checks = createPassingChecks();
+    checks.find((c) => c.id === "wash")!.fields = { verdict: "anomalous_pattern", wash_volume_pct: 5 };
+
+    const reviewResult = evaluateVerdict(baseApp, checks, config);
+    expect(reviewResult.verdict).toBe("REVIEW");
+    expect(reviewResult.reasons.some((r) => r.rule === "Unknown Wash Trading Verdict")).toBe(true);
+
+    const strictConfig = { ...config, unknownVerdictStringsAre: "reject" as const };
+    const rejectResult = evaluateVerdict(baseApp, checks, strictConfig);
+    expect(rejectResult.verdict).toBe("REJECT");
+  });
 });

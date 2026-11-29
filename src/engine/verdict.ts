@@ -13,6 +13,12 @@ export interface VerdictEngineResult {
   missingEvidence: string[];
 }
 
+function parseNumericField(val: unknown): number | null {
+  if (val === null || val === undefined || val === "") return null;
+  const num = typeof val === "number" ? val : parseFloat(String(val).replace(/,/g, ""));
+  return Number.isFinite(num) ? num : null;
+}
+
 export function evaluateVerdict(
   app: Application,
   checks: CheckResult[],
@@ -65,8 +71,19 @@ export function evaluateVerdict(
       continue;
     }
 
-    const matched = Boolean(sc.fields.matched);
-    const matchScore = Number(sc.fields.match_score || 0);
+    if (sc.confidence === "unverified") {
+      reasons.push({
+        rule: "Sanctions Incomplete",
+        level: "REVIEW",
+        detail: `Sanctions check for ${sc.subject} returned unverified fields.`,
+        checkId: sc.id,
+      });
+    }
+
+    const matched =
+      sc.fields.matched === true ||
+      String(sc.fields.matched).toLowerCase() === "true";
+    const matchScore = parseNumericField(sc.fields.match_score) ?? 0;
 
     if (matched) {
       reasons.push({
@@ -89,7 +106,7 @@ export function evaluateVerdict(
   const secCheck = checks.find((c) => c.intent === "SECURITY_REVIEW_GENERAL");
   if (secCheck && secCheck.status === "done" && secCheck.fields) {
     const rawVerdict = String(secCheck.fields.verdict || "").trim().toLowerCase();
-    const vulnCount = Number(secCheck.fields.vulnerability_count || 0);
+    const vulnCount = parseNumericField(secCheck.fields.vulnerability_count) ?? 0;
 
     const isRejectVerdict = config.security.rejectVerdicts.some((v) =>
       rawVerdict.includes(v.toLowerCase())
@@ -112,12 +129,19 @@ export function evaluateVerdict(
         detail: `Security review flagged potential issues: verdict='${secCheck.fields.verdict}', vulnerabilities=${vulnCount}.`,
         checkId: secCheck.id,
       });
-    } else if (rawVerdict !== "pass" && rawVerdict !== "clean" && rawVerdict !== "safe" && rawVerdict !== "ok") {
-      // Unknown verdict string handling per spec
+    } else if (
+      rawVerdict !== "pass" &&
+      rawVerdict !== "clean" &&
+      rawVerdict !== "safe" &&
+      rawVerdict !== "ok" &&
+      (rawVerdict !== "" || secCheck.confidence !== "unverified") &&
+      config.unknownVerdictStringsAre !== "pass"
+    ) {
+      const unknownLevel = config.unknownVerdictStringsAre === "reject" ? "REJECT" : "REVIEW";
       reasons.push({
         rule: "Unknown Security Verdict",
-        level: "REVIEW",
-        detail: `Unknown security verdict string received: '${secCheck.fields.verdict}'. Treating as review for safety.`,
+        level: unknownLevel,
+        detail: `Unknown security verdict string received: '${secCheck.fields.verdict}'. Treating as ${unknownLevel.toLowerCase()} for safety.`,
         checkId: secCheck.id,
       });
     }
@@ -131,14 +155,11 @@ export function evaluateVerdict(
     c.intent.includes("WALLET_BALANCE_CHECK")
   );
 
-  let totalSupplyNum: number | null = null;
-  if (supplyCheck?.fields?.total_supply) {
-    const cleaned = String(supplyCheck.fields.total_supply).replace(/,/g, "");
-    const parsed = parseFloat(cleaned);
-    if (!isNaN(parsed) && parsed > 0) {
-      totalSupplyNum = parsed;
-    }
-  }
+  const parsedSupply =
+    supplyCheck && supplyCheck.status === "done" && supplyCheck.confidence !== "unverified"
+      ? parseNumericField(supplyCheck.fields?.total_supply)
+      : null;
+  const totalSupplyNum = parsedSupply !== null && parsedSupply > 0 ? parsedSupply : null;
 
   if (app.disclosedWallets && app.disclosedWallets.length > 0) {
     if (!totalSupplyNum) {
@@ -150,16 +171,15 @@ export function evaluateVerdict(
       });
     } else {
       let totalDisclosedBalance = 0;
-      let allBalancesOk = true;
+      let allBalancesOk = walletChecks.length >= app.disclosedWallets.length;
 
       for (const wc of walletChecks) {
-        if (wc.status === "done" && wc.fields?.balance !== undefined) {
-          const bal = parseFloat(String(wc.fields.balance).replace(/,/g, ""));
-          if (!isNaN(bal)) {
-            totalDisclosedBalance += bal;
-          } else {
-            allBalancesOk = false;
-          }
+        const bal =
+          wc.status === "done" && wc.confidence !== "unverified"
+            ? parseNumericField(wc.fields?.balance)
+            : null;
+        if (bal !== null && bal >= 0) {
+          totalDisclosedBalance += bal;
         } else {
           allBalancesOk = false;
         }
@@ -169,7 +189,7 @@ export function evaluateVerdict(
         reasons.push({
           rule: "Partial Wallet Balances",
           level: "REVIEW",
-          detail: "Some disclosed wallet balances could not be verified.",
+          detail: "One or more disclosed wallet balances were skipped, failed, or unverified.",
           checkId: "walletBalances",
         });
       }
@@ -191,7 +211,7 @@ export function evaluateVerdict(
           detail: `Disclosed insider wallets hold ${concentrationPct}% of total supply (review threshold: ${config.concentration.review * 100}%).`,
           checkId: "concentration",
         });
-      } else {
+      } else if (allBalancesOk) {
         reasons.push({
           rule: "Acceptable Concentration",
           level: "INFO",
@@ -205,7 +225,7 @@ export function evaluateVerdict(
   // 4. Wash Trading Detection
   const washCheck = checks.find((c) => c.intent === "WASH_TRADING_DETECTION_GENERAL");
   if (washCheck && washCheck.status === "done" && washCheck.fields) {
-    const washPct = Number(washCheck.fields.wash_volume_pct || 0);
+    const washPct = parseNumericField(washCheck.fields.wash_volume_pct) ?? 0;
     const rawWashVerdict = String(washCheck.fields.verdict || "").trim().toLowerCase();
 
     const isRejectWash =
@@ -215,6 +235,18 @@ export function evaluateVerdict(
     const isReviewWash =
       washPct >= config.wash.reviewPct ||
       config.wash.reviewVerdicts.some((v) => rawWashVerdict.includes(v.toLowerCase()));
+
+    const knownCleanWash = new Set([
+      "clean",
+      "pass",
+      "safe",
+      "ok",
+      "low",
+      "normal",
+      "none",
+      "no wash trading",
+      "low risk",
+    ]);
 
     if (isRejectWash) {
       reasons.push({
@@ -230,13 +262,25 @@ export function evaluateVerdict(
         detail: `Elevated wash trading detected at ${washPct}% (verdict: '${washCheck.fields.verdict}').`,
         checkId: washCheck.id,
       });
+    } else if (
+      rawWashVerdict !== "" &&
+      !knownCleanWash.has(rawWashVerdict) &&
+      config.unknownVerdictStringsAre !== "pass"
+    ) {
+      const unknownLevel = config.unknownVerdictStringsAre === "reject" ? "REJECT" : "REVIEW";
+      reasons.push({
+        rule: "Unknown Wash Trading Verdict",
+        level: unknownLevel,
+        detail: `Unknown wash trading verdict string received: '${washCheck.fields.verdict}'. Treating as ${unknownLevel.toLowerCase()} for safety.`,
+        checkId: washCheck.id,
+      });
     }
   }
 
   // 5. Social Bot Detection
   const socialCheck = checks.find((c) => c.intent === "SOCIAL_BOT_DETECTION_GENERAL");
   if (socialCheck && socialCheck.status === "done" && socialCheck.fields) {
-    const botScore = Number(socialCheck.fields.bot_score || 0);
+    const botScore = parseNumericField(socialCheck.fields.bot_score) ?? 0;
     const rawBotVerdict = String(socialCheck.fields.verdict || "").trim().toLowerCase();
 
     const isBot =
@@ -257,8 +301,8 @@ export function evaluateVerdict(
   // 6. Token Holder Breadth
   const holderCheck = checks.find((c) => c.intent === "TOKEN_HOLDER_COUNT_GENERAL");
   if (holderCheck && holderCheck.status === "done" && holderCheck.fields) {
-    const holdersCount = Number(holderCheck.fields.holders_count || 0);
-    if (holdersCount < config.holders.minReview) {
+    const holdersCount = parseNumericField(holderCheck.fields.holders_count);
+    if (holdersCount !== null && holdersCount < config.holders.minReview) {
       reasons.push({
         rule: "Low Holder Count",
         level: "REVIEW",

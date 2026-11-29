@@ -1,6 +1,9 @@
 export interface IntentSummary {
-  name: string;
+  name?: string;
+  intent_name?: string;
+  intent_id?: string;
   miner_count?: number;
+  lifecycle_state?: string;
   description?: string;
   category?: string;
   [key: string]: unknown;
@@ -10,15 +13,31 @@ export interface AccountLedger {
   address: string;
   available: string; // in micro USDC
   deposited?: string;
+  charged?: string;
   locked?: string;
+  active_root?: {
+    epoch_id?: number;
+    seq?: number;
+  };
   [key: string]: unknown;
+}
+
+export interface SupportedIntentStatus {
+  intent: string;
+  minerCount: number;
+  lifecycleState: string;
+  required: boolean;
 }
 
 export interface HealthCheckResult {
   reachable: boolean;
   intentsCount: number;
   missingRequiredIntents: string[];
+  supportedIntents: SupportedIntentStatus[];
   escrowAvailableMicroUsdc: number | null;
+  escrowDepositedMicroUsdc: number | null;
+  escrowChargedMicroUsdc: number | null;
+  epochId: number | null;
   error?: string;
 }
 
@@ -27,6 +46,13 @@ export const REQUIRED_INTENTS = [
   "TOKEN_HOLDER_COUNT_GENERAL",
   "TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL",
   "WASH_TRADING_DETECTION_GENERAL",
+];
+
+export const OPTIONAL_INTENTS = [
+  "WALLET_BALANCE_CHECK_GENERAL",
+  "SANCTIONS_SCREENING_MATCH_GENERAL",
+  "SOCIAL_BOT_DETECTION_GENERAL",
+  "CODE_REVIEW_GENERAL",
 ];
 
 export async function getIntents(nodeUrl: string): Promise<IntentSummary[]> {
@@ -92,21 +118,57 @@ export async function checkNodeHealth(
 ): Promise<HealthCheckResult> {
   try {
     const intents = await getIntents(nodeUrl);
-    const intentMap = new Map(intents.map((i) => [i.name, i.miner_count ?? 0]));
+    const intentMap = new Map(
+      intents.map((i) => [
+        i.intent_name || i.intent_id || i.name || "",
+        i,
+      ])
+    );
 
     const missingRequired: string[] = [];
     for (const req of REQUIRED_INTENTS) {
-      const count = intentMap.get(req) ?? 0;
+      const info = intentMap.get(req);
+      const count = info?.miner_count ?? 0;
       if (count === 0) {
         missingRequired.push(req);
       }
     }
 
+    const supportedIntents: SupportedIntentStatus[] = [
+      ...REQUIRED_INTENTS.map((name) => {
+        const info = intentMap.get(name);
+        return {
+          intent: name,
+          minerCount: info?.miner_count ?? 0,
+          lifecycleState: info?.lifecycle_state || "unknown",
+          required: true,
+        };
+      }),
+      ...OPTIONAL_INTENTS.map((name) => {
+        const info = intentMap.get(name);
+        return {
+          intent: name,
+          minerCount: info?.miner_count ?? 0,
+          lifecycleState: info?.lifecycle_state || "unknown",
+          required: false,
+        };
+      }),
+    ];
+
     let escrowAvailable: number | null = null;
+    let escrowDeposited: number | null = null;
+    let escrowCharged: number | null = null;
+    let epochId: number | null = null;
+
     if (address) {
       const ledger = await getAccountLedger(nodeUrl, address);
-      if (ledger && ledger.available) {
-        escrowAvailable = parseInt(ledger.available, 10);
+      if (ledger) {
+        if (ledger.available) escrowAvailable = parseInt(ledger.available, 10);
+        if (ledger.deposited) escrowDeposited = parseInt(ledger.deposited, 10);
+        if (ledger.charged) escrowCharged = parseInt(ledger.charged, 10);
+        if (ledger.active_root?.epoch_id !== undefined) {
+          epochId = ledger.active_root.epoch_id;
+        }
       }
     }
 
@@ -114,14 +176,22 @@ export async function checkNodeHealth(
       reachable: true,
       intentsCount: intents.length,
       missingRequiredIntents: missingRequired,
+      supportedIntents,
       escrowAvailableMicroUsdc: escrowAvailable,
+      escrowDepositedMicroUsdc: escrowDeposited,
+      escrowChargedMicroUsdc: escrowCharged,
+      epochId,
     };
   } catch (err: any) {
     return {
       reachable: false,
       intentsCount: 0,
       missingRequiredIntents: REQUIRED_INTENTS,
+      supportedIntents: [],
       escrowAvailableMicroUsdc: null,
+      escrowDepositedMicroUsdc: null,
+      escrowChargedMicroUsdc: null,
+      epochId: null,
       error: err.message,
     };
   }

@@ -24,25 +24,37 @@ export function parseGenericCheckResult(
 ): CheckResult {
   const { data, receipt } = askResult;
   const fieldStatus: Record<string, FieldStatus> = data.field_status || {};
-  const fields = data.result || null;
+  const rawResult = data.result;
+  const fields: Record<string, unknown> | null =
+    rawResult === null || rawResult === undefined
+      ? null
+      : typeof rawResult === "object" && !Array.isArray(rawResult)
+      ? (rawResult as Record<string, unknown>)
+      : { raw: rawResult };
 
   const spend: SpendRecord[] = [];
   if (data.fulfillment?.payments && data.fulfillment.payments.length > 0) {
     for (const p of data.fulfillment.payments) {
+      const costUsd =
+        p.amount_uusdc !== undefined
+          ? p.amount_uusdc / 1_000_000
+          : data.cost_usd ?? (receipt?.amount !== undefined ? Number(receipt.amount) / 1_000_000 : 0);
       spend.push({
         minerId: p.miner || data.miner_id || "unknown",
         minerName: data.miner_name,
-        costUsd: (p.amount_uusdc ? p.amount_uusdc / 1_000_000 : data.cost_usd) || 0.01,
+        costUsd,
         receiptHash: p.receipt_hash || receipt?.receipt_hash,
         signalHash: data.signal_hash,
         durationMs: data.duration_ms,
       });
     }
   } else {
+    const costUsd =
+      data.cost_usd ?? (receipt?.amount !== undefined ? Number(receipt.amount) / 1_000_000 : 0);
     spend.push({
       minerId: data.miner_id || "default",
       minerName: data.miner_name,
-      costUsd: data.cost_usd ?? 0.01,
+      costUsd,
       receiptHash: receipt?.receipt_hash,
       signalHash: data.signal_hash,
       durationMs: data.duration_ms,
@@ -50,10 +62,18 @@ export function parseGenericCheckResult(
   }
 
   // Assess confidence:
-  // If result_shape === "raw" or any field is not "ok" -> unverified
+  // Fail closed: raw shape, non-ok field status, missing fields, errors, or partial/unverifiable fulfillment -> unverified
   const hasBadField = Object.values(fieldStatus).some((s) => s !== "ok");
   const isRaw = data.result_shape === "raw";
-  const confidence = hasBadField || isRaw || !fields ? "unverified" : "single_source";
+  const fulfillmentStatus = data.fulfillment?.status;
+  const badFulfillment =
+    fulfillmentStatus === "partial" ||
+    fulfillmentStatus === "unverifiable" ||
+    fulfillmentStatus === "unavailable";
+  const confidence =
+    hasBadField || isRaw || !fields || Boolean(data.error) || badFulfillment
+      ? "unverified"
+      : "single_source";
 
   return {
     id,
@@ -62,7 +82,7 @@ export function parseGenericCheckResult(
     status: "done",
     fields,
     fieldStatus,
-    fulfillment: data.fulfillment?.status || (hasBadField ? "partial" : "complete"),
+    fulfillment: fulfillmentStatus || (hasBadField ? "partial" : "complete"),
     confidence,
     spend,
     error: data.error,
@@ -142,7 +162,7 @@ export function buildChecksForApplication(
   // 5. Wallet Balances (For each disclosed wallet)
   if (app.disclosedWallets && app.disclosedWallets.length > 0) {
     app.disclosedWallets.forEach((w, idx) => {
-      const checkId = `walletBalance_${idx}_${w.label}`;
+      const checkId = `walletBalance_${idx}_${w.label.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
       checks.push({
         id: checkId,
         intent: "WALLET_BALANCE_CHECK_GENERAL",

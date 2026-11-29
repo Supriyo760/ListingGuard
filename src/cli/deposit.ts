@@ -111,9 +111,13 @@ async function main() {
 
   // Parse amount from args or default to user balance (up to 5 USDC) or 1 USDC
   const availableUsdcNum = parseFloat(formatUnits(rawUsdcBalance, 6));
-  let amountArg = process.argv[2]
+  const amountArg = process.argv[2]
     ? parseFloat(process.argv[2])
     : (availableUsdcNum >= 1 ? Math.min(availableUsdcNum, 5.0) : 1.0);
+  if (!Number.isFinite(amountArg) || amountArg <= 0) {
+    console.error(`Error: Invalid deposit amount '${process.argv[2]}'. Provide a positive number (e.g. 5).`);
+    process.exit(1);
+  }
   const amountUnits = parseUnits(String(amountArg), 6);
 
   if (rawUsdcBalance < amountUnits) {

@@ -67,6 +67,32 @@
       "verified": true
     },
     {
+      "id": "dai",
+      "chain": "ethereum",
+      "tokenAddress": "0x6B175474E89094C44Da98b954EedeAC495271d0F",
+      "label": "good",
+      "expected": "LIST",
+      "disclosedWallets": [],
+      "teamNames": ["Rune Christensen"],
+      "socialHandle": "MakerDAO",
+      "repoUrl": "https://github.com/makerdao/dss",
+      "source": "https://etherscan.io/token/0x6B175474E89094C44Da98b954EedeAC495271d0F",
+      "verified": true
+    },
+    {
+      "id": "comp",
+      "chain": "ethereum",
+      "tokenAddress": "0xc00e94Cb662C3520282E6f5717214004A7f26888",
+      "label": "good",
+      "expected": "LIST",
+      "disclosedWallets": [],
+      "teamNames": ["Robert Leshner"],
+      "socialHandle": "compoundfinance",
+      "repoUrl": "https://github.com/compound-finance/compound-protocol",
+      "source": "https://etherscan.io/token/0xc00e94Cb662C3520282E6f5717214004A7f26888",
+      "verified": true
+    },
+    {
       "id": "anubis_dao_rug",
       "chain": "ethereum",
       "tokenAddress": "0xB2ED12F121995cB55dDfc2F268d1901AEC05a8dE",
@@ -108,6 +134,32 @@
       "socialHandle": "CreamdotFinance",
       "repoUrl": null,
       "source": "https://rekt.news/cream-finance-rekt-2/",
+      "verified": true
+    },
+    {
+      "id": "uranium_finance_exploit",
+      "chain": "ethereum",
+      "tokenAddress": "0x264906F8c1F30352A9D71d0342FeB8497fa9a930",
+      "label": "bad",
+      "expected": "REJECT",
+      "disclosedWallets": [],
+      "teamNames": [],
+      "socialHandle": null,
+      "repoUrl": null,
+      "source": "https://rekt.news/uranium-rekt/",
+      "verified": true
+    },
+    {
+      "id": "lendf_me_hack",
+      "chain": "ethereum",
+      "tokenAddress": "0x0eEe3E3828A45f760fED03C5c7E79B6429598fF7",
+      "label": "bad",
+      "expected": "REJECT",
+      "disclosedWallets": [],
+      "teamNames": [],
+      "socialHandle": null,
+      "repoUrl": null,
+      "source": "https://rekt.news/lendf-rekt/",
       "verified": true
     }
   ]

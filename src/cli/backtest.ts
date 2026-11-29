@@ -26,6 +26,7 @@ interface BacktestDataset {
 
 interface CaseRunResult {
   id: string;
+  chain: "ethereum" | "polygon" | "arbitrum";
   tokenAddress: string;
   label: "good" | "bad";
   expected: Verdict;
@@ -164,6 +165,7 @@ async function main() {
 
     results.push({
       id: c.id,
+      chain: c.chain,
       tokenAddress: c.tokenAddress,
       label: c.label,
       expected: expectedVerdict,
@@ -224,6 +226,8 @@ async function main() {
       ? (falseNegatives / verifiedRuns.filter((r) => r.label === "bad").length) * 100
       : 0;
 
+  const reviewRate = totalVerified > 0 ? (reviewCount / totalVerified) * 100 : 0;
+
   console.log("\n=======================================================");
   console.log(" BACKTEST EVALUATION SUMMARY");
   console.log("=======================================================");
@@ -231,7 +235,7 @@ async function main() {
   console.log(`Overall Accuracy         : ${accuracy.toFixed(1)}%`);
   console.log(`False Negative (Bad->List): ${falseNegativeRate.toFixed(1)}% (Dangerous Misses)`);
   console.log(`False Positive (Good->Rej): ${falsePositiveRate.toFixed(1)}%`);
-  console.log(`Review Rate              : ${((reviewCount / totalVerified) * 100).toFixed(1)}%`);
+  console.log(`Review Rate              : ${reviewRate.toFixed(1)}%`);
   console.log(`Mean Cost Per Memo       : $${meanCostPerMemo.toFixed(4)} USD`);
   console.log(`Cost Per Correct Verdict : $${costPerCorrectVerdict.toFixed(4)} USD`);
   console.log("=======================================================\n");
@@ -251,7 +255,7 @@ Evaluation Mode: ${useMock || !env.PRIVATE_KEY ? "Simulated / Mock Provider" : "
 | **Accuracy** | **${accuracy.toFixed(1)}%** | Correct listings & safely blocked rug pulls |
 | **False Negative Rate** | **${falseNegativeRate.toFixed(1)}%** | Malicious tokens mistakenly passed (critical safety metric) |
 | **False Positive Rate** | **${falsePositiveRate.toFixed(1)}%** | Legitimate tokens rejected |
-| **Review Rate** | **${((reviewCount / totalVerified) * 100).toFixed(1)}%** | Cases escalated to human compliance |
+| **Review Rate** | **${reviewRate.toFixed(1)}%** | Cases escalated to human compliance |
 | **Mean Cost Per Memo** | **$${meanCostPerMemo.toFixed(4)}** | Average micropayment spend per audit |
 | **Cost Per Correct Verdict**| **$${costPerCorrectVerdict.toFixed(4)}** | Total spend divided by correct decisions |
 
@@ -269,7 +273,7 @@ Evaluation Mode: ${useMock || !env.PRIVATE_KEY ? "Simulated / Mock Provider" : "
 ${results
   .map(
     (r) =>
-      `| \`${r.id}\` | ethereum | ${r.label} | ${r.expected} | **${r.actual}** | $${r.costUsd.toFixed(4)} | ${r.isCorrect ? "PASS" : "FAIL"} | [Report Link](${dataset.cases.find((c) => c.id === r.id)?.source || ""}) |`
+      `| \`${r.id}\` | ${r.chain} | ${r.label} | ${r.expected} | **${r.actual}** | $${r.costUsd.toFixed(4)} | ${r.isCorrect ? "PASS" : "FAIL"} | [Report Link](${dataset.cases.find((c) => c.id === r.id)?.source || ""}) |`
   )
   .join("\n")}
 

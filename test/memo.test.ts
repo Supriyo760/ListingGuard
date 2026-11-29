@@ -92,4 +92,27 @@ describe("Memo Signing & Verification", () => {
     expect(audit.valid).toBe(false);
     expect(audit.contentHashMatches).toBe(false);
   });
+
+  it("signs custom caller-supplied memo id cleanly into contentHash", async () => {
+    const customId = "memo_custom_id_test";
+    const memo = await createAndSignMemo({
+      id: customId,
+      application: app,
+      checks: [sampleCheck],
+      verdict: "LIST",
+      reasons: [],
+      missingEvidence: [],
+      budgetUsd: 1.0,
+      spentUsd: 0.01,
+      skipped: [],
+      durationMs: 900,
+      privateKey,
+    });
+
+    expect(memo.id).toBe(customId);
+    const audit = await verifyMemo(memo);
+    expect(audit.valid).toBe(true);
+    expect(audit.contentHashMatches).toBe(true);
+    expect(audit.signatureMatches).toBe(true);
+  });
 });

@@ -1,9 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 import { Hono } from "hono";
 import { serve } from "@hono/node-server";
 import { cors } from "hono/cors";
 import { streamSSE } from "hono/streaming";
+import { privateKeyToAccount } from "viem/accounts";
 import { loadEnv, loadVerdictConfig } from "./config.js";
 import { LiveTelegraphProvider, MockTelegraphProvider } from "./telegraph/provider.js";
 import { checkNodeHealth } from "./telegraph/discovery.js";
@@ -22,23 +24,90 @@ app.use("*", cors());
 
 const env = loadEnv();
 const verdictConfig = loadVerdictConfig();
+const signerAddress = env.PRIVATE_KEY
+  ? privateKeyToAccount(env.PRIVATE_KEY as `0x${string}`).address
+  : null;
 
 // In-memory memo store and active event streams
+const SAFE_MEMO_ID = /^[a-zA-Z0-9_-]{1,128}$/;
+const MAX_STORED_MEMOS = 100;
 const memosStore = new Map<string, any>();
-const activeStreams = new Map<string, (event: DeskEvent) => void>();
+const activeStreams = new Map<string, (event: DeskEvent | Record<string, unknown>) => void>();
+let lastLiveRunAt = 0;
 
 // Health endpoint
 app.get("/api/health", async (c) => {
-  const health = await checkNodeHealth(env.TELEGRAPH_NODE);
+  const health = await checkNodeHealth(env.TELEGRAPH_NODE, signerAddress || undefined);
   return c.json({
     status: "ok",
     node: env.TELEGRAPH_NODE,
-    reachable: health.reachable,
-    intentsCount: health.intentsCount,
-    missingRequiredIntents: health.missingRequiredIntents,
-    escrowAvailableMicroUsdc: health.escrowAvailableMicroUsdc,
+    diamondAddress: env.DIAMOND,
+    signerAddress,
     signerConfigured: Boolean(env.PRIVATE_KEY),
+    ...health,
   });
+});
+
+// Active configuration & backtest dataset metadata
+app.get("/api/config", (c) => {
+  let backtestCases: any[] = [];
+  const backtestPath = path.resolve(process.cwd(), "data", "backtest.json");
+  if (fs.existsSync(backtestPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(backtestPath, "utf-8"));
+      backtestCases = Array.isArray(parsed.cases) ? parsed.cases : [];
+    } catch {
+      backtestCases = [];
+    }
+  }
+  return c.json({
+    verdictConfig,
+    backtestCases,
+  });
+});
+
+// List saved memos on disk for dossier history
+app.get("/api/memos", (c) => {
+  const dir = path.resolve(process.cwd(), "data", "memos");
+  const summaries: any[] = [];
+
+  if (fs.existsSync(dir)) {
+    const files = fs.readdirSync(dir).filter((f) => f.endsWith(".json"));
+    for (const file of files) {
+      try {
+        const raw = fs.readFileSync(path.join(dir, file), "utf-8");
+        const m = JSON.parse(raw);
+        const receiptHashes: string[] = m?.verification?.receiptHashes || [];
+        const isMock =
+          receiptHashes.some((h) => String(h).startsWith("0xmock")) ||
+          m?.checks?.some((ch: any) =>
+            (ch.spend || []).some((sp: any) => String(sp.minerId || "").startsWith("mock_"))
+          );
+        summaries.push({
+          id: m.id,
+          createdAt: m.createdAt,
+          tokenAddress: m.application?.tokenAddress,
+          tokenSymbol: m.application?.tokenSymbol || null,
+          chain: m.application?.chain || "ethereum",
+          verdict: m.verdict,
+          spentUsd: m.cost?.spentUsd ?? 0,
+          checksCount: Array.isArray(m.checks) ? m.checks.length : 0,
+          missingCount: Array.isArray(m.missingEvidence) ? m.missingEvidence.length : 0,
+          signer: m.signer,
+          isMock: Boolean(isMock),
+        });
+      } catch {
+        // Ignore unreadable files
+      }
+    }
+  }
+
+  summaries.sort((a, b) => {
+    const ta = new Date(a.createdAt).getTime() || 0;
+    const tb = new Date(b.createdAt).getTime() || 0;
+    return tb - ta;
+  });
+  return c.json({ memos: summaries.slice(0, 25) });
 });
 
 // Create and trigger a memo evaluation
@@ -50,14 +119,46 @@ app.post("/api/memo", async (c) => {
       return c.json({ error: "Invalid application format", details: parsedApp.error.issues }, 400);
     }
 
-    const parsedOptions = RunOptionsSchema.partial().parse(body.options || {});
-    const memoId = `memo_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const useMock = Boolean(body.options?.mock);
+    const parsedOptionsRes = RunOptionsSchema.partial().safeParse(body.options || {});
+    if (!parsedOptionsRes.success) {
+      return c.json({ error: "Invalid run options", details: parsedOptionsRes.error.issues }, 400);
+    }
+    const parsedOptions = parsedOptionsRes.data;
 
-    const provider = env.PRIVATE_KEY
+    if (!useMock && !env.PRIVATE_KEY) {
+      return c.json(
+        {
+          error:
+            "PRIVATE_KEY is not configured on the server; configure .env or switch to Dry-Run (Simulated) mode.",
+        },
+        400
+      );
+    }
+
+    if (!useMock && Date.now() - lastLiveRunAt < 5000) {
+      return c.json(
+        { error: "Rate limit: wait 5 seconds between live Telegraph escrow runs." },
+        429
+      );
+    }
+    if (!useMock) {
+      lastLiveRunAt = Date.now();
+    }
+
+    const memoId = `memo_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
+
+    const provider = !useMock
       ? new LiveTelegraphProvider(env.TELEGRAPH_NODE, env.PRIVATE_KEY as `0x${string}`)
       : new MockTelegraphProvider();
 
     const desk = new Desk(provider);
+
+    // Cap in-memory store size
+    if (memosStore.size >= MAX_STORED_MEMOS) {
+      const oldestKey = memosStore.keys().next().value;
+      if (oldestKey) memosStore.delete(oldestKey);
+    }
 
     // Initial state
     memosStore.set(memoId, {
@@ -65,11 +166,15 @@ app.post("/api/memo", async (c) => {
       status: "running",
       events: [] as DeskEvent[],
       memo: null,
+      durationMs: undefined as number | undefined,
       error: null,
     });
 
-    // Handle desk events
+    // Handle desk events (hold desk_completed until memo is verdicted + signed)
     desk.on("event", (evt: DeskEvent) => {
+      if (evt.type === "desk_completed") {
+        return;
+      }
       const stored = memosStore.get(memoId);
       if (stored) {
         stored.events.push(evt);
@@ -95,6 +200,7 @@ app.post("/api/memo", async (c) => {
           "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
 
         const memo = await createAndSignMemo({
+          id: memoId,
           application: parsedApp.data,
           checks: runResult.checks,
           verdict: verdictResult.verdict,
@@ -107,14 +213,13 @@ app.post("/api/memo", async (c) => {
           privateKey,
         });
 
-        // Set ID consistently
-        memo.id = memoId;
         saveMemoToFile(memo);
 
         const stored = memosStore.get(memoId);
         if (stored) {
           stored.status = "completed";
           stored.memo = memo;
+          stored.durationMs = runResult.durationMs;
         }
 
         const listener = activeStreams.get(memoId);
@@ -126,12 +231,24 @@ app.post("/api/memo", async (c) => {
             remainingChecks: 0,
             data: memo,
           });
+          activeStreams.delete(memoId);
         }
       } catch (err: any) {
         const stored = memosStore.get(memoId);
         if (stored) {
           stored.status = "failed";
           stored.error = err.message;
+        }
+        const listener = activeStreams.get(memoId);
+        if (listener) {
+          listener({
+            type: "desk_failed",
+            checkId: "all",
+            totalSpentUsd: 0,
+            remainingChecks: 0,
+            data: { error: err.message || "Unexpected desk failure" },
+          });
+          activeStreams.delete(memoId);
         }
       }
     })();
@@ -145,21 +262,48 @@ app.post("/api/memo", async (c) => {
 // SSE endpoint for live updates
 app.get("/api/memo/:id/events", (c) => {
   const memoId = c.req.param("id");
+  if (!SAFE_MEMO_ID.test(memoId)) {
+    return c.text("Invalid memo ID", 400);
+  }
   const stored = memosStore.get(memoId);
   if (!stored) {
     return c.text("Memo not found", 404);
   }
 
   return streamSSE(c, async (stream) => {
-    // Send existing historical events
-    for (const evt of stored.events) {
+    let replayedCount = 0;
+    let streamClosed = false;
+
+    const listener = async (evt: DeskEvent | Record<string, unknown>) => {
+      if (streamClosed) return;
+      try {
+        await stream.writeSSE({
+          event: String(evt.type),
+          data: JSON.stringify(evt),
+        });
+      } catch {
+        streamClosed = true;
+      }
+    };
+
+    // Attach listener BEFORE flushing buffer so no in-flight events are missed
+    activeStreams.set(memoId, listener);
+
+    stream.onAbort(() => {
+      streamClosed = true;
+      activeStreams.delete(memoId);
+    });
+
+    while (replayedCount < stored.events.length && !streamClosed) {
+      const evt = stored.events[replayedCount++];
       await stream.writeSSE({
         event: evt.type,
         data: JSON.stringify(evt),
       });
     }
 
-    if (stored.status === "completed" && stored.memo) {
+    if (stored.status === "completed" && stored.memo && !streamClosed) {
+      activeStreams.delete(memoId);
       await stream.writeSSE({
         event: "desk_completed",
         data: JSON.stringify({
@@ -171,32 +315,32 @@ app.get("/api/memo/:id/events", (c) => {
       return;
     }
 
-    // Attach active listener
-    const listener = async (evt: DeskEvent) => {
-      try {
-        await stream.writeSSE({
-          event: evt.type,
-          data: JSON.stringify(evt),
-        });
-      } catch {}
-    };
-
-    activeStreams.set(memoId, listener);
-
-    stream.onAbort(() => {
+    if (stored.status === "failed" && !streamClosed) {
       activeStreams.delete(memoId);
-    });
+      await stream.writeSSE({
+        event: "desk_failed",
+        data: JSON.stringify({
+          type: "desk_failed",
+          data: { error: stored.error || "Execution failed" },
+        }),
+      });
+      return;
+    }
 
     // Keep stream open while running
-    while (stored.status === "running") {
-      await new Promise((r) => setTimeout(r, 1000));
+    while (stored.status === "running" && !streamClosed) {
+      await new Promise((r) => setTimeout(r, 500));
     }
+    activeStreams.delete(memoId);
   });
 });
 
 // Get Memo JSON
 app.get("/api/memo/:id", (c) => {
   const memoId = c.req.param("id");
+  if (!SAFE_MEMO_ID.test(memoId)) {
+    return c.json({ error: "Invalid memo ID" }, 400);
+  }
   const stored = memosStore.get(memoId);
   if (stored && stored.memo) {
     return c.json(stored.memo);
@@ -215,6 +359,9 @@ app.get("/api/memo/:id", (c) => {
 // Get text/HTML rendered view
 app.get("/api/memo/:id/view", (c) => {
   const memoId = c.req.param("id");
+  if (!SAFE_MEMO_ID.test(memoId)) {
+    return c.text("Invalid memo ID", 400);
+  }
   const stored = memosStore.get(memoId);
   let memo = stored?.memo;
 
@@ -229,7 +376,9 @@ app.get("/api/memo/:id/view", (c) => {
     return c.text("Memo not found", 404);
   }
 
-  const text = renderMemoText(memo);
+  const durationSec =
+    stored?.durationMs !== undefined ? Number((stored.durationMs / 1000).toFixed(1)) : undefined;
+  const text = renderMemoText(memo, durationSec);
   return c.text(text);
 });
 
@@ -237,6 +386,9 @@ app.get("/api/memo/:id/view", (c) => {
 app.post("/api/verify", async (c) => {
   try {
     const memo = await c.req.json();
+    if (!memo || typeof memo !== "object" || Array.isArray(memo)) {
+      return c.json({ valid: false, error: "Request body must be a JSON memo object" }, 400);
+    }
     const result = await verifyMemo(memo);
     return c.json(result);
   } catch (err: any) {

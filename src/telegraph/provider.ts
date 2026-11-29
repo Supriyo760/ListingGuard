@@ -37,10 +37,16 @@ export class LiveTelegraphProvider implements ITelegraphProvider {
   }
 
   public async getTopMiners(intent: string, count = 2): Promise<string[]> {
-    const miners = await getMinersForIntent(this.nodeUrl, intent);
-    if (!miners || miners.length === 0) return [];
-    // Sort or return the top miners
-    return miners.slice(0, count).map((m: any) => m.miner_id || m.id || String(m));
+    try {
+      const miners = await getMinersForIntent(this.nodeUrl, intent);
+      if (!miners || miners.length === 0) return [];
+      return miners
+        .slice(0, count)
+        .map((m: any) => m.miner_id || m.id || m.slug || String(m))
+        .filter(Boolean);
+    } catch {
+      return [];
+    }
   }
 }
 

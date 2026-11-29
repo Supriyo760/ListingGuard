@@ -3,6 +3,7 @@
 > **Autonomous Token-Listing Risk Desk powered by Telegraph Machine Intelligence**  
 > *Telegraph Hackathon Season II — Apps & Agents Track (Mission 01: Exchange)*
 
+[![CI](https://github.com/Supriyo760/ListingGuard/actions/workflows/ci.yml/badge.svg)](https://github.com/Supriyo760/ListingGuard/actions/workflows/ci.yml)
 [![Tests](https://img.shields.io/badge/tests-20%20passed-brightgreen.svg)]()
 [![TypeScript](https://img.shields.io/badge/TypeScript-Strict-blue.svg)]()
 [![Network](https://img.shields.io/badge/Payments-Sepolia%20Escrow-purple.svg)]()
@@ -69,8 +70,8 @@ flowchart TD
 ### Quick Start
 ```bash
 # 1. Clone & install dependencies
-git clone https://github.com/dange/listingguard.git
-cd listingguard
+git clone https://github.com/Supriyo760/ListingGuard.git
+cd ListingGuard
 npm install
 
 # 2. Configure environment
@@ -84,6 +85,12 @@ npm run deposit
 npm run dev
 # Visit http://localhost:8787 in your browser
 ```
+
+### Interactive Web UI Features
+- **1-Click Token Presets:** Instantly load real historical tokens for testing (Circle USDC, Uniswap UNI, AnubisDAO $60M rug pull).
+- **Commercial ROI Metric Card:** Live comparison benchmarking traditional $2,500 manual auditor cost & 14-day turnaround vs. ListingGuard's ~$0.04 micro-escrow spend in 20 seconds (99.9% cost reduction).
+- **Expandable Miner Receipts:** Inspect miner identity, millisecond duration, and direct links to on-chain Telegraph signal hashes & block delivery receipts.
+- **Export & Compliance:** 1-click Download Signed Memo (`.json`) or Print/Save Compliance Report (`PDF`) with active cryptographic verification badge.
 
 ---
 

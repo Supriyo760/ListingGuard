@@ -70,12 +70,44 @@ export async function crossCheck(
 
   const combinedSpend: SpendRecord[] = [...parsed1.spend, ...parsed2.spend];
 
+  const valid1 = parsed1.confidence !== "unverified" && parsed1.fields !== null;
+  const valid2 = parsed2.confidence !== "unverified" && parsed2.fields !== null;
+
+  if (!valid1 && !valid2) {
+    return {
+      ...parsed1,
+      id: "crosscheck_" + intent,
+      confidence: "unverified",
+      spend: combinedSpend,
+    };
+  }
+  if (valid1 && !valid2) {
+    return {
+      ...parsed1,
+      id: "crosscheck_" + intent,
+      confidence: "single_source",
+      spend: combinedSpend,
+    };
+  }
+  if (!valid1 && valid2) {
+    return {
+      ...parsed2,
+      id: "crosscheck_" + intent,
+      confidence: "single_source",
+      spend: combinedSpend,
+    };
+  }
+
   let confidence: Confidence = "agreed";
   let winningResult = parsed1;
 
   if (intent === "SANCTIONS_SCREENING_MATCH_GENERAL") {
-    const match1 = Boolean(parsed1.fields?.matched);
-    const match2 = Boolean(parsed2.fields?.matched);
+    const match1 =
+      parsed1.fields?.matched === true ||
+      String(parsed1.fields?.matched).toLowerCase() === "true";
+    const match2 =
+      parsed2.fields?.matched === true ||
+      String(parsed2.fields?.matched).toLowerCase() === "true";
 
     if (match1 === match2) {
       confidence = "agreed";
@@ -86,8 +118,8 @@ export async function crossCheck(
       winningResult = match1 ? parsed1 : parsed2;
     }
   } else if (intent === "SECURITY_REVIEW_GENERAL") {
-    const v1 = String(parsed1.fields?.verdict || "").toLowerCase();
-    const v2 = String(parsed2.fields?.verdict || "").toLowerCase();
+    const v1 = String(parsed1.fields?.verdict || "").trim().toLowerCase();
+    const v2 = String(parsed2.fields?.verdict || "").trim().toLowerCase();
     const count1 = Number(parsed1.fields?.vulnerability_count || 0);
     const count2 = Number(parsed2.fields?.vulnerability_count || 0);
 
