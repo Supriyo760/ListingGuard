@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: listingguard
+    env: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: TELEGRAPH_NODE
+        value: https://devnode.telegraphprotocol.com
+      - key: TELEGRAPH_BACKEND
+        value: https://backend.telegraphprotocol.com
+      - key: TELEGRAPH_API_KEY
+        sync: false

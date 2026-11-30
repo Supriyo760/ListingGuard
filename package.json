@@ -6,6 +6,7 @@
   "main": "src/server.ts",
   "scripts": {
     "dev": "tsx src/server.ts",
+    "start": "tsx src/server.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "deposit": "tsx src/cli/deposit.ts",
