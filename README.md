@@ -9,7 +9,9 @@
 [![Payments](https://img.shields.io/badge/Payments-Sepolia%20Escrow%20%26%20API%20Key-purple.svg)]()
 [![Data](https://img.shields.io/badge/Data-Ethereum%20Mainnet-darkblue.svg)]()
 [![MCP](https://img.shields.io/badge/Protocol-Model%20Context%20Protocol%20(MCP)-orange.svg)]()
+[![Live Demo](https://img.shields.io/badge/Live%20App-Render-success.svg)](https://listingguard-wc6e.onrender.com/)
 
+> 🌐 **Live Deployed App:** **[https://listingguard-wc6e.onrender.com/](https://listingguard-wc6e.onrender.com/)** *(Sepolia Escrow & Offline Mock Mode enabled)*  
 > 📹 **Demo Video:** A full walkthrough showing live token intake, real-time SSE receipt streaming, fail-closed reconciliation, and Model Context Protocol (MCP) queries is packaged in [`final_video/listingguard_showcase.mp4`](final_video/listingguard_showcase.mp4).
 
 
